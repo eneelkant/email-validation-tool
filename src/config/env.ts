@@ -162,6 +162,14 @@ export function isReadonlyDeployPath(absPath: string): boolean {
 }
 
 /**
+ * True when any resolved storage path would land under a read-only deploy root.
+ * Used to auto-enable ephemeral remapping on Enzonic/Lambda even if the flag is unset.
+ */
+export function storagePathsHitReadonlyRoot(paths: readonly string[]): boolean {
+  return paths.some((p) => isReadonlyDeployPath(p));
+}
+
+/**
  * Process-scoped writable root for ephemeral remaps (tmpdir — not /var/task).
  * Stable for the process lifetime so CSV/upload paths stay coherent.
  */
@@ -336,7 +344,6 @@ export function assertReacherConfig(
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.parse(env);
-  const ephemeralStorage = parsed.OPENVERIFY_EPHEMERAL_STORAGE;
 
   const rawDataDir = resolvePath(parsed.OPENVERIFY_DATA_DIR);
   const rawDbPath = resolvePath(parsed.OPENVERIFY_DB_PATH);
@@ -344,6 +351,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const rawFreeProviders = resolvePath(parsed.OPENVERIFY_FREE_PROVIDERS_PATH);
   const rawUpload = resolvePath(parsed.OPENVERIFY_UPLOAD_DIR);
   const rawOutput = resolvePath(parsed.OPENVERIFY_OUTPUT_DIR);
+
+  // Explicit flag wins; otherwise auto-enable when defaults resolve under /var/task|/var/runtime
+  // so Enzonic/Lambda cold starts do not die on mkdir before /health can answer.
+  const ephemeralStorage =
+    parsed.OPENVERIFY_EPHEMERAL_STORAGE ||
+    storagePathsHitReadonlyRoot([
+      rawDataDir,
+      rawDbPath,
+      rawUpload,
+      rawOutput,
+      rawDisposable,
+      rawFreeProviders,
+    ]);
 
   const dataDir = relocateEphemeralPath(rawDataDir, ephemeralStorage, 'runtime');
   const dbPath = isMemoryDbPath(rawDbPath)
