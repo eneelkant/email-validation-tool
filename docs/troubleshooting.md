@@ -7,11 +7,25 @@
 | Exits immediately mentioning `OPENVERIFY_HTTP_AUTH_TOKEN` | Non-loopback bind without token | Set a strong token, or bind `127.0.0.1` for local-only |
 | Compose fails on interpolation | Token unset in `.env` | `echo 'OPENVERIFY_HTTP_AUTH_TOKEN=…' >> .env` |
 | Port in use | Another process on `OPENVERIFY_HTTP_PORT` | Change port or stop the other listener |
-| `ENOENT` / `EACCES` mkdir `/var/task/data/runtime` | Defaults resolved under read-only Enzonic/Lambda package root | Set `OPENVERIFY_EPHEMERAL_STORAGE=true` (remaps to `os.tmpdir()`), or point `OPENVERIFY_DATA_DIR` / DB / upload / output at a writable path |
+| `ENOENT` / `EACCES` mkdir `/var/task/data/runtime` | Defaults resolved under read-only Enzonic/Lambda package root | Prefer `OPENVERIFY_EPHEMERAL_STORAGE=true`; MailSure also **auto-remaps** when paths resolve under `/var/task` / `/var/runtime`. Or point `OPENVERIFY_DATA_DIR` / DB / upload / output at a writable path |
+| `503 · App failed to start` / `STARTUP_FAILED` on Enzonic | Process exited before listen (often missing `OPENVERIFY_HTTP_AUTH_TOKEN` on non-loopback, or storage mkdir under `/var/task`) | Set token + ephemeral (or redeploy build with auto-remap); confirm `GET /health` returns HTTP **200** JSON — not the Enzonic HTML error page |
 
 ## Enzonic / Lambda `/var/task` ENOENT
 
-Enzonic Deploy and AWS Lambda package the app under **`/var/task`**, which is **read-only**. Relative defaults (`./data/runtime`) become `/var/task/data/runtime`. With `OPENVERIFY_EPHEMERAL_STORAGE=true`, MailSure remaps those paths into `os.tmpdir()` and never creates directories under `/var/task`. Render’s explicit `/data` paths are unchanged. See [mailsure-website.md](mailsure-website.md#enzonic-deploy-website-api--cors) for the website API + CORS env list.
+Enzonic Deploy and AWS Lambda package the app under **`/var/task`**, which is **read-only**. Relative defaults (`./data/runtime`) become `/var/task/data/runtime`. MailSure remaps those paths into `os.tmpdir()` when `OPENVERIFY_EPHEMERAL_STORAGE=true` **or** when configured paths resolve under `/var/task` / `/var/runtime` (auto-detect). Render’s explicit `/data` paths are unchanged. See [mailsure-website.md](mailsure-website.md#enzonic-deploy-website-api--cors) for the website API + CORS env list.
+
+### Exact Enzonic dashboard steps (when `/health` is still 503)
+
+1. Open the Enzonic Deploy dashboard for `email-validation-tool.enzonic.dev`.
+2. Confirm the deployment builds from **`main`** (or the PR that includes auto-ephemeral remap) and **Redeploy** after merge.
+3. Set environment variables (do not paste secrets into chat/tickets):
+   - `OPENVERIFY_TRANSPORT=http`
+   - `OPENVERIFY_EPHEMERAL_STORAGE=true` (recommended even with auto-remap)
+   - `OPENVERIFY_HTTP_AUTH_TOKEN=<strong-secret>` (**required** for non-loopback / `0.0.0.0`)
+   - `OPENVERIFY_WEBSITE_API_ENABLED=true`
+   - `OPENVERIFY_CORS_ORIGINS=https://eneelkant.github.io`
+   - `OPENVERIFY_ALLOWED_HOSTS=localhost,127.0.0.1,email-validation-tool.enzonic.dev`
+4. Redeploy, then verify: `curl -sS -o /dev/null -w '%{http_code}\n' https://email-validation-tool.enzonic.dev/health` → **200** with JSON body (not HTML `STARTUP_FAILED`).
 
 HTTP mode binds the listener **before** SQLite initialization so cold-start probes can hit `/health` (`status: "starting"`, HTTP 200). Use `/ready` for true readiness (`200` only after SQLite + disposable dataset load). DB-dependent `/api/*` and MCP routes return `503` until ready.
 

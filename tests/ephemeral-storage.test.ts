@@ -15,6 +15,7 @@ import {
   relocateEphemeralPath,
   resetEphemeralRuntimeRootCache,
   getEphemeralRuntimeRoot,
+  storagePathsHitReadonlyRoot,
 } from '../src/config/env.js';
 import { closeDb, getDb, getJob } from '../src/database/db.js';
 import { startCsvValidationJob } from '../src/processing/csv.js';
@@ -387,7 +388,7 @@ describe('non-ephemeral / Render-style absolute paths unchanged', () => {
   });
 });
 
-describe('non-ephemeral refuses mkdir under /var/task', () => {
+describe('auto-ephemeral remap when flag is unset under /var/task', () => {
   const prev = {
     data: process.env.OPENVERIFY_DATA_DIR,
     db: process.env.OPENVERIFY_DB_PATH,
@@ -395,36 +396,63 @@ describe('non-ephemeral refuses mkdir under /var/task', () => {
     output: process.env.OPENVERIFY_OUTPUT_DIR,
     disposable: process.env.OPENVERIFY_DISPOSABLE_PATH,
     freeProviders: process.env.OPENVERIFY_FREE_PROVIDERS_PATH,
+    ephemeral: process.env.OPENVERIFY_EPHEMERAL_STORAGE,
   };
 
   beforeEach(() => {
+    closeDb();
     resetConfigCache();
     resetEphemeralRuntimeRootCache();
+    resetLogger();
     process.env.OPENVERIFY_DATA_DIR = '/var/task/data/runtime';
     process.env.OPENVERIFY_DB_PATH = '/var/task/data/runtime/openverify.sqlite';
     process.env.OPENVERIFY_UPLOAD_DIR = '/var/task/data/uploads';
     process.env.OPENVERIFY_OUTPUT_DIR = '/var/task/data/runtime/output';
-    process.env.OPENVERIFY_DISPOSABLE_PATH = path.join(os.tmpdir(), 'disposable-domains.txt');
-    process.env.OPENVERIFY_FREE_PROVIDERS_PATH = path.join(
-      os.tmpdir(),
-      'free-email-providers.txt',
-    );
+    process.env.OPENVERIFY_DISPOSABLE_PATH = '/var/task/data/disposable-domains.txt';
+    process.env.OPENVERIFY_FREE_PROVIDERS_PATH = '/var/task/data/free-email-providers.txt';
+    // Explicitly off — auto-detect must still remap (Enzonic often omits the flag).
     process.env.OPENVERIFY_EPHEMERAL_STORAGE = 'false';
+    process.env.OPENVERIFY_HTTP_HOST = '127.0.0.1';
+    process.env.OPENVERIFY_ALLOWED_HOSTS = '127.0.0.1,localhost';
+    process.env.OPENVERIFY_HTTP_AUTH_TOKEN = '';
   });
 
   afterEach(() => {
+    closeDb();
     resetConfigCache();
+    resetLogger();
+    const root = getEphemeralRuntimeRoot();
+    rmSync(root, { recursive: true, force: true });
+    resetEphemeralRuntimeRootCache();
     process.env.OPENVERIFY_DATA_DIR = prev.data;
     process.env.OPENVERIFY_DB_PATH = prev.db;
     process.env.OPENVERIFY_UPLOAD_DIR = prev.upload;
     process.env.OPENVERIFY_OUTPUT_DIR = prev.output;
     process.env.OPENVERIFY_DISPOSABLE_PATH = prev.disposable;
     process.env.OPENVERIFY_FREE_PROVIDERS_PATH = prev.freeProviders;
-    process.env.OPENVERIFY_EPHEMERAL_STORAGE = 'false';
+    process.env.OPENVERIFY_EPHEMERAL_STORAGE = prev.ephemeral ?? 'false';
   });
 
-  it('throws instead of creating /var/task/data/runtime', () => {
-    expect(() => loadConfig()).toThrow(/read-only deploy root/i);
+  it('detects readonly storage path sets', () => {
+    expect(
+      storagePathsHitReadonlyRoot([
+        '/var/task/data/runtime',
+        '/data/openverify.sqlite',
+      ]),
+    ).toBe(true);
+    expect(storagePathsHitReadonlyRoot(['/data/runtime', path.join(os.tmpdir(), 'x')])).toBe(
+      false,
+    );
+  });
+
+  it('auto-remaps without OPENVERIFY_EPHEMERAL_STORAGE and never mkdir /var/task', () => {
+    const cfg = loadConfig();
+    expect(cfg.ephemeralStorage).toBe(true);
+    expect(cfg.dataDir.startsWith(os.tmpdir())).toBe(true);
+    expect(cfg.dbPath.startsWith(os.tmpdir())).toBe(true);
+    expect(cfg.uploadDir.startsWith(os.tmpdir())).toBe(true);
+    expect(cfg.outputDir.startsWith(os.tmpdir())).toBe(true);
     expect(existsSync('/var/task/data/runtime')).toBe(false);
+    expect(existsSync(cfg.dataDir)).toBe(true);
   });
 });

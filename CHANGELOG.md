@@ -6,6 +6,7 @@ All notable changes to MailSure MCP will be documented in this file.
 
 ### Fixed
 
+- Enzonic/Lambda: auto-enable ephemeral storage remapping when any storage path resolves under `/var/task` or `/var/runtime`, even if `OPENVERIFY_EPHEMERAL_STORAGE` is unset — avoids pre-listen mkdir crash / platform `STARTUP_FAILED`
 - Disposable sync workflow: document required repo setting **Allow GitHub Actions to create and approve pull requests** (YAML `pull-requests: write` cannot override); concurrency lock; skip PR when unchanged; keep `chore/update-disposable-domains` recoverable when PR create fails; clearer failure report after `peter-evans/create-pull-request`
 
 ### Changed
