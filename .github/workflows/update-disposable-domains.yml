@@ -3,6 +3,15 @@ name: Update disposable domains
 # Daily multi-source refresh of the vendored disposable blocklist.
 # Opens an automation PR — never pushes to main, never auto-merges.
 # Does not run on every validation request. On failure the existing file stays.
+#
+# REQUIRED REPO SETTING (YAML permissions alone cannot enable this):
+#   Settings → Actions → General → Workflow permissions
+#   ☑ Allow GitHub Actions to create and approve pull requests
+# Without that checkbox, create-pull-request can push
+# `chore/update-disposable-domains` but PR creation fails with:
+#   "GitHub Actions is not permitted to create or approve pull requests"
+# Recovery: enable the setting, then re-run this workflow (or open a PR
+# from the existing branch if it was left after a failed create).
 
 on:
   schedule:
@@ -10,6 +19,12 @@ on:
     - cron: '20 6 * * *'
   workflow_dispatch:
 
+# One sync at a time; do not cancel an in-flight run (avoid half-written PRs).
+concurrency:
+  group: update-disposable-domains
+  cancel-in-progress: false
+
+# Least privilege for branch push + PR open/update only.
 permissions:
   contents: write
   pull-requests: write
@@ -18,9 +33,15 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        # actions/checkout@v5.1.0 — Node 24 runner
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node
+        # actions/setup-node@v5.0.0 — Node 24 runner
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '22.x'
           cache: npm
@@ -36,16 +57,27 @@ jobs:
           export OPENVERIFY_DISPOSABLE_PATH="$GITHUB_WORKSPACE/data/disposable-domains.txt"
           export OPENVERIFY_FREE_PROVIDERS_PATH="$GITHUB_WORKSPACE/data/free-email-providers.txt"
           FREE_BEFORE=$(sha256sum "$OPENVERIFY_FREE_PROVIDERS_PATH" | awk '{print $1}')
+          DISP_BEFORE=$(sha256sum "$OPENVERIFY_DISPOSABLE_PATH" | awk '{print $1}')
           npm run update:disposable
           FREE_AFTER=$(sha256sum "$OPENVERIFY_FREE_PROVIDERS_PATH" | awk '{print $1}')
+          DISP_AFTER=$(sha256sum "$OPENVERIFY_DISPOSABLE_PATH" | awk '{print $1}')
           if [ "$FREE_BEFORE" != "$FREE_AFTER" ]; then
             echo "Refusing: free-email-providers.txt must not change during disposable sync"
             exit 1
           fi
+          if [ "$DISP_BEFORE" = "$DISP_AFTER" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No disposable-domains.txt changes; skipping PR."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "disposable-domains.txt updated; will open/update automation PR."
+          fi
 
-      - name: Create pull request if changed
-        if: success()
-        uses: peter-evans/create-pull-request@v7
+      - name: Create or update pull request
+        id: cpr
+        if: success() && steps.sync.outputs.changed == 'true'
+        # peter-evans/create-pull-request@v8.1.3 — Node 24 runner
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1
         with:
           commit-message: 'chore: refresh disposable domains (multi-source)'
           title: 'chore: refresh disposable domains (multi-source)'
@@ -64,7 +96,33 @@ jobs:
             - `free-email-providers.txt` is never overwritten
             - No per-request download; runtime uses the vendored snapshot only
             - This PR is opened by automation — **not** pushed to `main` and **not** auto-merged
+
+            **Repo setting required**
+            - Settings → Actions → General → **Allow GitHub Actions to create and approve pull requests**
+          # Stable automation branch — reused across runs / open PRs.
           branch: chore/update-disposable-domains
-          delete-branch: true
+          # Keep branch on failure so a pushed update remains recoverable without a PR.
+          delete-branch: false
           add-paths: |
             data/disposable-domains.txt
+
+      - name: Report PR outcome
+        if: always() && steps.sync.outcome == 'success' && steps.sync.outputs.changed == 'true'
+        env:
+          CPR_OUTCOME: ${{ steps.cpr.outcome }}
+          PR_URL: ${{ steps.cpr.outputs.pull-request-url }}
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          PR_OPERATION: ${{ steps.cpr.outputs.pull-request-operation }}
+        run: |
+          set -euo pipefail
+          echo "create-pull-request outcome=${CPR_OUTCOME:-n/a} operation=${PR_OPERATION:-n/a}"
+          if [ "${CPR_OUTCOME:-}" = "success" ]; then
+            echo "Automation PR ready: ${PR_URL:-'(no url)'} (#${PR_NUMBER:-?})"
+            exit 0
+          fi
+          echo "::error::Failed to create/update the disposable sync PR."
+          echo "If the error was 'GitHub Actions is not permitted to create or approve pull requests',"
+          echo "enable: Settings → Actions → General → Allow GitHub Actions to create and approve pull requests"
+          echo "Then re-run this workflow. Branch chore/update-disposable-domains is kept for recovery."
+          echo "Manual recovery: open a PR from chore/update-disposable-domains → main after enabling the setting."
+          exit 1
