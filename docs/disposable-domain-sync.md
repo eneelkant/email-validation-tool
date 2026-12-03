@@ -15,7 +15,15 @@ npm run update:disposable -- --dry-run
 npm run update:disposable -- --url https://raw.githubusercontent.com/...
 ```
 
-GitHub Action: `.github/workflows/update-disposable-domains.yml` (daily + `workflow_dispatch`) runs the sync and opens an automation PR. It does **not** push `main` and does **not** auto-merge.
+GitHub Action: `.github/workflows/update-disposable-domains.yml` (daily + `workflow_dispatch`) runs the sync and opens an automation PR on `chore/update-disposable-domains`. It does **not** push `main` and does **not** auto-merge. Concurrent runs are serialized (`concurrency` group). No PR is opened when the vendored file is unchanged. Free-provider data is never written.
+
+### Required repository setting
+
+YAML `permissions: contents/pull-requests: write` is **not** enough by itself. A repository admin must also enable:
+
+**Settings → Actions → General → Workflow permissions → “Allow GitHub Actions to create and approve pull requests”**
+
+Without that checkbox, the workflow can sync and push the automation branch, then fail with `GitHub Actions is not permitted to create or approve pull requests`. The branch is kept (`delete-branch: false`) so you can enable the setting and re-run, or open a PR manually from `chore/update-disposable-domains` → `main`.
 
 ## Sources
 
@@ -43,5 +51,7 @@ GitHub Action: `.github/workflows/update-disposable-domains.yml` (daily + `workf
 | HTTPS + host allowlist | Only `raw.githubusercontent.com`, `cdn.jsdelivr.net`, `disposable.github.io` |
 | Redirects | `redirect: 'error'` (fail-closed — no follow / no bounce off-allowlist) |
 | Response size | Stream-enforced per-source cap (default 16 MiB). `Content-Length` is an early reject only; bodies without / lying length are still counted and aborted mid-stream |
-| Concurrency | Bounded pool (~4); one source failure (oversize, HTTP error, parse error) does not cancel siblings |
+| Timeouts | Per-request `AbortSignal.timeout` (default 60s) |
+| Min-count / shrink | Absolute floor (`DISPOSABLE_SYNC_MIN_COUNT`) and shrink-ratio vs previous publish; abort leaves previous file |
+| Concurrency | Bounded pool (~4); one source failure (oversize, HTTP error, parse error, timeout) does not cancel siblings |
 | Runtime path | Sync is opt-in CLI / Action only — never on each validation request |

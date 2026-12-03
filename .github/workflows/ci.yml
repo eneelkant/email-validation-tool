@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege for checkout + npm/docker build (no write / PR create).
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,8 +20,12 @@ jobs:
       matrix:
         node-version: [22.x]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        # actions/checkout@v5.1.0 — Node 24 runner
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Setup Node
+        # actions/setup-node@v5.0.0 — Node 24 runner
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -32,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        # actions/checkout@v5.1.0 — Node 24 runner
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
       - name: Build image
         run: docker build -t openverify-mcp:ci .

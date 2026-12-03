@@ -4,6 +4,18 @@ All notable changes to MailSure MCP will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Disposable sync workflow: document required repo setting **Allow GitHub Actions to create and approve pull requests** (YAML `pull-requests: write` cannot override); concurrency lock; skip PR when unchanged; keep `chore/update-disposable-domains` recoverable when PR create fails; clearer failure report after `peter-evans/create-pull-request`
+
+### Changed
+
+- CI / Pages / disposable-sync Actions pinned to full SHAs with Node 24–compatible versions (`actions/checkout@v5.1.0`, `actions/setup-node@v5.0.0`, `peter-evans/create-pull-request@v8.1.3`, `actions/configure-pages@v6.0.0`, `actions/upload-pages-artifact@v4.0.0`, `actions/deploy-pages@v5.0.1`); CI least-privilege `contents: read`
+
+### Security
+
+- Dev-deps: `npm audit fix` (no `--force`) for transitive `cross-spawn` / `minimatch`; `express-rate-limit` patch bump. Remaining vitest/happy-dom advisories require breaking majors — deferred (dev-only; prod audit clean)
+
 ### Added
 
 - Daily multi-source disposable domain sync: unions DED blocklist (+ allowlist), disposable/disposable-email-domains (`domains` / strict / json), FGRibreau/mailchecker `list.txt`, and ivolo exact+wildcard JSON; parses/normalizes/validates; wildcards stored as apex for parent match; allowlist + free providers excluded; atomic publish with fail-safe min-count / shrink-ratio; never overwrites `free-email-providers.txt`; no per-request remote fetch

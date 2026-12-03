@@ -383,6 +383,52 @@ describe('syncDisposableDomainsFromSources', () => {
     expect(seenRedirect).toBe('error');
   });
 
+  it('passes AbortSignal.timeout so hung fetches abort', async () => {
+    let seenSignal: AbortSignal | null | undefined;
+    const fetchImpl: FetchLike = async (_url, init) => {
+      seenSignal = init?.signal;
+      return textResponse('ok.test\n', 200);
+    };
+    await downloadDisposableText(
+      'https://raw.githubusercontent.com/example/a/main/block.txt',
+      fetchImpl,
+      { maxBytes: 1024, timeoutMs: 5_000 },
+    );
+    expect(seenSignal).toBeDefined();
+    expect(seenSignal?.aborted).toBe(false);
+  });
+
+  it('surfaces timeout errors as per-source soft-fail (previous file kept)', async () => {
+    const file = getConfig().disposablePath;
+    const before = readFileSync(file, 'utf8');
+    const sources: DisposableSourceDef[] = [
+      {
+        id: 'slow',
+        group: 'A',
+        kind: 'blocklist',
+        format: 'txt',
+        url: 'https://raw.githubusercontent.com/example/a/main/block.txt',
+      },
+    ];
+    const fetchImpl: FetchLike = async () => {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    };
+
+    const result = await syncDisposableDomainsFromSources({
+      fetchImpl,
+      sources,
+      minCount: 10,
+      timeoutMs: 50,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.sources[0]?.ok).toBe(false);
+    expect(result.sources[0]?.error).toMatch(/timeout|aborted/i);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  });
+
   it('aborts oversize bodies even when Content-Length is missing or lying', async () => {
     const maxBytes = 64;
     const chunk = new TextEncoder().encode('a'.repeat(40));
